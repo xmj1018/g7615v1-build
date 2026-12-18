@@ -64,6 +64,52 @@ jobs:
           ld.lld --version | head -1
           pahole --version || true
 
+      # 关键根治：本机 Windows checkout 用了 core.autocrlf=true，把整个源码树
+      # 从原始 git 的纯 LF 变成了 CRLF。内核 Kconfig 解析 config-6.18 时会把行尾
+      # 的 \r 当成值的一部分，导致 CONFIG_I2C=y 等符号失效（回退成默认 =m →
+      # i2c-core 变模块、内建驱动链接失败；上一轮 BTF 校验也是同一根源）。
+      # 这里在云端把全部文本文件统一转回 LF，智能跳过二进制，彻底根除同类隐患。
+      - name: Normalize CRLF to LF (Windows checkout artifacts)
+        run: |
+          python3 - <<'PY'
+          import os
+          converted = 0
+          skipped_bin = 0
+          for dirpath, dirnames, filenames in os.walk("."):
+            if ".git" in dirnames:
+              dirnames.remove(".git")
+            for fn in filenames:
+              p = os.path.join(dirpath, fn)
+              try:
+                with open(p, "rb") as f:
+                  data = f.read()
+              except Exception:
+                continue
+              if b"\r\n" not in data:
+                continue
+              if b"\x00" in data[:8192]:   # 二进制文件跳过
+                skipped_bin += 1
+                continue
+              try:
+                with open(p, "wb") as f:
+                  f.write(data.replace(b"\r\n", b"\n"))
+                converted += 1
+              except Exception:
+                pass
+          print(f"CRLF->LF converted={converted} skipped_binary={skipped_bin}")
+          # 硬校验：内核配置层必须纯 LF，且 I2C=y 生效（防链接失败）
+          for check in (
+            "openwrt/target/linux/generic/config-6.18",
+            "openwrt/target/linux/zx279132/generic/config-6.18",
+          ):
+            d = open(check, "rb").read()
+            assert b"\r" not in d, f"ERROR: {check} still has CR"
+          sub = open("openwrt/target/linux/zx279132/generic/config-6.18", "rb").read()
+          assert b"CONFIG_I2C=y" in sub, "ERROR: CONFIG_I2C=y 未就位"
+          assert b"CONFIG_I2C_ZX279132=y" in sub, "ERROR: CONFIG_I2C_ZX279132=y 未就位"
+          print("PASS: line endings normalized, I2C=y confirmed")
+          PY
+
       # 基座自带的 fullcone luci patch 有一个针对 zh_Hans/firewall.po 的翻译 hunk，
       # 官方最新 luci feed 行号漂移会让它打不上，导致 feeds update -a 返回 1。
       # 该 hunk 纯中文翻译，剔除后 fullcone 功能 hunk 照常应用。
