@@ -109,16 +109,26 @@ jobs:
       - name: Update and install feeds
         working-directory: openwrt
         run: |
-          # Windows 上传会丢失所有 shell 脚本的可执行位，云端统一补回，
-          # 否则 ./scripts/feeds 直接 126 Permission denied。
-          find . -type f \( -name '*.sh' -o -name 'feeds' -o -name '*.pl' -o -name '*.py' \) \
+          # Windows 上传会丢失所有脚本的可执行位（含 config.guess 这类无扩展名文件），
+          # 云端统一补回，否则 ./scripts/feeds、make defconfig 直接 Permission denied。
+          find . -type f \( -name '*.sh' -o -name 'feeds' -o -name '*.pl' -o -name '*.py' \
+                            -o -name 'config.guess' -o -name 'config.sub' \) \
             -exec chmod +x {} + 2>/dev/null || true
-          chmod +x scripts/feeds scripts/feeds.sh 2>/dev/null || true
+          chmod +x scripts/feeds scripts/config.guess scripts/config.sub 2>/dev/null || true
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          # 关键：feeds install -a 会因依赖检查跳过 pon_userspace 的 Rust 包，
+          # 必须按 feed 显式强制安装（-f），否则 airoha-ponctl 符号不进 Kconfig。
+          ./scripts/feeds install -f -p pon_userspace
           echo "=== luci-app-pon 来源（必须来自本地打过三运营商补丁的 pon_userspace）==="
-          ls -la package/feeds/pon_userspace/ 2>/dev/null | head || true
+          ls -la package/feeds/pon_userspace/ 2>/dev/null || true
+          # 硬校验：pon_userspace 的四个包软链必须存在，否则后面 defconfig 必缺符号
+          for p in airoha-ponctl airoha-pon-daemons luci-app-pon; do
+            test -e "package/feeds/pon_userspace/$p" \
+              || { echo "ERROR: pon_userspace 包 $p 未安装软链"; exit 1; }
+          done
           readlink -f package/feeds/pon_userspace/luci-app-pon 2>/dev/null || true
+          echo "PASS: pon_userspace 包软链齐全"
 
       # iStoreOS 几件套：官方 istoreos 源（app-hub + istore），与 5585F 实机验证一致。
       # 不做 feeds，直接 clone 到 package/ —— 官方原版最新源码，不改写。
