@@ -1,0 +1,29 @@
+#!/bin/sh
+# G7615V1 既定默认信息（来自实机验证的 PERFECT-v3 刷机说明）。
+# 用 uci-defaults 固化，首启即生效；绝不沿用上游 OpenWrt 默认 SSID。
+# 各部分独立执行：无线配置可能晚于本脚本生成，不能用它做整体前置条件。
+
+# 管理地址保持 192.168.1.1（OpenWrt 默认即此，显式固化防上游变动）
+uci -q set network.lan.ipaddr='192.168.1.1'
+uci -q commit network
+
+# WiFi SSID / 密码（V3 既定值）。若 radio 节点尚未生成则跳过，交给后续 detect。
+if [ -e /etc/config/wireless ]; then
+	for r in default_radio0 default_radio1; do
+		uci -q show "wireless.$r" >/dev/null 2>&1 || continue
+		case "$r" in
+			default_radio0) ssid='G7615V1-2.4G' ;;
+			default_radio1) ssid='G7615V1-5G' ;;
+		esac
+		uci -q set "wireless.$r.ssid=$ssid"
+		uci -q set "wireless.$r.key=buzhidao625896"
+		uci -q set "wireless.$r.encryption=psk2"
+		uci -q set "wireless.$r.disabled=0"
+	done
+	uci -q commit wireless
+fi
+
+# root 密码（V3 刷机说明既定值：root / password，注意与 WiFi 密码不同！）
+echo 'root:password' | chpasswd >/dev/null 2>&1
+
+exit 0

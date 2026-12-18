@@ -1,0 +1,14 @@
+src-git packages https://git.openwrt.org/feed/packages.git
+src-git luci https://git.openwrt.org/project/luci.git
+src-git routing https://git.openwrt.org/feed/routing.git
+src-git telephony https://git.openwrt.org/feed/telephony.git
+src-git video https://github.com/openwrt/video.git
+src-git pon_drivers https://github.com/czghzh/openwrt-pon-drivers.git
+src-link pon_userspace ../pon_userspace
+#src-git targets https://github.com/openwrt/targets.git
+#src-git oldpackages http://git.openwrt.org/packages.git
+#src-link custom /usr/src/openwrt/custom-feed
+
+src-git honk https://github.com/kenzok8/openwrt-honk.git;main
+src-link argon ../argon
+src-git oaf https://github.com/destan19/OpenAppFilter.git;master
