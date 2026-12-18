@@ -109,6 +109,11 @@ jobs:
       - name: Update and install feeds
         working-directory: openwrt
         run: |
+          # Windows 上传会丢失所有 shell 脚本的可执行位，云端统一补回，
+          # 否则 ./scripts/feeds 直接 126 Permission denied。
+          find . -type f \( -name '*.sh' -o -name 'feeds' -o -name '*.pl' -o -name '*.py' \) \
+            -exec chmod +x {} + 2>/dev/null || true
+          chmod +x scripts/feeds scripts/feeds.sh 2>/dev/null || true
           ./scripts/feeds update -a
           ./scripts/feeds install -a
           echo "=== luci-app-pon 来源（必须来自本地打过三运营商补丁的 pon_userspace）==="
