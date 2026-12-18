@@ -196,7 +196,9 @@ jobs:
           done
           # BTF（HONK/CO-RE 前提）：以内核 config-6.18 为准——它决定 BTF 是否真的编进内核。
           # 本 6.18 基座 config-6.18 已硬编码 CONFIG_DEBUG_INFO_BTF=y。
-          grep -q '^CONFIG_DEBUG_INFO_BTF=y$' target/linux/generic/config-6.18 \
+          # 注意：config-6.18 在仓库里是 CRLF 行尾，先 tr -d '\r' 再精确匹配，
+          # 否则云端 Linux grep 的 ^...$ 会被行尾 \r 坑（BTF 其实已开）。
+          tr -d '\r' < target/linux/generic/config-6.18 | grep -q '^CONFIG_DEBUG_INFO_BTF=y$' \
             || { echo "ERROR: 内核 config-6.18 未开 BTF"; exit 1; }
           # 顶层符号仅诊断（不同 OpenWrt 版本符号名不同，缺失不阻断）
           if grep -qE '^CONFIG_(KERNEL_)?DEBUG_INFO_BTF=y$' .config; then
