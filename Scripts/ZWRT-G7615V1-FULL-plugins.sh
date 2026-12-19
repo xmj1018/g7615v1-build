@@ -114,6 +114,61 @@ done
 grep -q 'PKG_VERSION' "$MF_TMP/packages/luci-theme-maofan/Makefile" && echo "OK: MaoFan 包就位"
 rm -rf "$MF_TMP"
 
+# ------------------------------------------------------------
+# 3.5) Argon 主题三项固化（选中白字 / 主色 #6A89CC / 透明度 0.3）
+#      Argon 本体由 ZWRT 官方 feed 提供，这里只改其自带文件，不 clone、不换源。
+#      写法参考实机验证过的成熟脚本，仅作用于 Argon 包自身。
+# ------------------------------------------------------------
+echo "=== G7615V1: Argon 三项固化（白字/#6A89CC/0.3）==="
+# 动态定位 Argon 包（feeds install 落在 package/feeds/luci/，兼容其他位置）
+ARGON_PKG=$(find ./package -type f -path '*/luci-theme-argon/htdocs/luci-static/argon/css/base.css' 2>/dev/null | head -1 | sed 's#/htdocs/luci-static/argon/css/base.css$##')
+if [ -z "$ARGON_PKG" ] || [ ! -d "$ARGON_PKG" ]; then
+  echo "WARN: 未找到 Argon 包，三项固化跳过（config 仍会编入官方默认 Argon）"
+else
+  echo "  Argon 包路径: $ARGON_PKG"
+  ARGON_CSS="$ARGON_PKG/htdocs/luci-static/argon/css/base.css"
+  # 1) 选中项白字（官方 base.css 给主色算出黑字，追加 CSS 覆盖）
+  if [ -f "$ARGON_CSS" ] && ! grep -q "Argon selected white text" "$ARGON_CSS"; then
+    cat >> "$ARGON_CSS" <<'ARGON_WHITE_TEXT_EOF'
+
+/* Argon selected white text (keep primary #6A89CC) */
+:root {
+  --light-on-primary: #ffffff !important;
+  --accent-text: #ffffff !important;
+}
+.main-left .nav > li > :is(a, button):first-child.active,
+.main-left .nav > li > :is(a, button):first-child.active::after,
+.main-left .nav > li > :is(a, button):first-child.active .menu-icon,
+.main-left .nav > li > :is(a, button):first-child:hover,
+.main-left .nav > li > :is(a, button):first-child:hover::after,
+.main-left .nav > li > :is(a, button):first-child:hover .menu-icon {
+  color: #ffffff !important;
+}
+ARGON_WHITE_TEXT_EOF
+    echo "  OK: Argon 选中白字 CSS 已追加"
+  fi
+  # 2) 主色 #6A89CC + 3) 透明度 0.3（config + uci-defaults 两处都改）
+  ARGON_PRIMARY='#6A89CC'
+  ARGON_TRANSPARENCY='0.3'
+  ARGON_CONFIG="$ARGON_PKG/root/etc/config/argon"
+  ARGON_DEFAULT="$ARGON_PKG/root/etc/uci-defaults/30_luci-theme-argon"
+  if [ -f "$ARGON_CONFIG" ]; then
+    sed -i "s/option primary '[^']*'/option primary '$ARGON_PRIMARY'/" "$ARGON_CONFIG"
+    sed -i "s/option transparency '[^']*'/option transparency '$ARGON_TRANSPARENCY'/" "$ARGON_CONFIG"
+    echo "  OK: Argon config primary=$ARGON_PRIMARY transparency=$ARGON_TRANSPARENCY"
+  else
+    echo "  WARN: Argon config/argon 不存在，跳过 config 改值"
+  fi
+  if [ -f "$ARGON_DEFAULT" ]; then
+    sed -i "s/^primary #[0-9A-Fa-f]\{6\}$/primary $ARGON_PRIMARY/" "$ARGON_DEFAULT"
+    sed -i "s/^transparency [0-9.]*$/transparency $ARGON_TRANSPARENCY/" "$ARGON_DEFAULT"
+    echo "  OK: Argon uci-defaults primary/transparency 已改"
+  else
+    echo "  WARN: Argon 30_luci-theme-argon 不存在，跳过 uci-defaults 改值"
+  fi
+  echo "OK: Argon 三项固化完成（白字 / #6A89CC / 0.3）"
+fi
+
 echo "########## B. 出厂默认值 ##########"
 
 # --- B1) 系统 hostname = G7615V1 (Argon 左上角读它) ---
