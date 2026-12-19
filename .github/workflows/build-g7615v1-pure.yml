@@ -74,26 +74,44 @@ jobs:
               || echo "  --  $sha 不在浅克隆历史(以最新树内容为准)"
           done
 
-      - name: 注入 Linux 7.3 backports strncpy 兼容补丁
+      - name: 注入 Linux 7.3 mac80211 strncpy->strscpy 补丁 (AV5 已验证)
         run: |
           cd wrt
-          # backports-6.18.67 的 __assign_str 在 Linux 7.3 展开为 strncpy(),
-          # 但 trace_events.h 不再隐式包含 <linux/string.h>，导致 mac80211/trace.o
-          # 报 implicit declaration of function 'strncpy' 而编译失败。
-          # 只在本地构建树加一个 build 期补丁，不改 ZWRT 官方源码。
-          PATCH=package/kernel/mac80211/patches/build/440-linux-7.3-strncpy.patch
+          # Linux 7.3 从 <linux/string.h> 删除了 strncpy() 声明, 但 backports 的
+          # net/mac80211/trace.h 仍在 tracepoint 里调用 strncpy() -> 编译 trace.o
+          # 报 implicit declaration of function 'strncpy'。
+          # 注意: 只加 #include <linux/string.h> 无效(AV5 失败日志已证实)。
+          # 采用 AV5 成功版补丁: 在 trace.h 里把唯一一处 strncpy 改为 strscpy
+          # (strscpy 在 6.18 和 7.3 都存在), 这是源码级替换, 已由 AV5 实机固件验证。
+          PATCH=package/kernel/mac80211/patches/build/999-mac80211-trace-strncpy-include.patch
           cat > "$PATCH" <<'PATCH_EOF'
-          --- a/backport-include/trace/trace_events.h
-          +++ b/backport-include/trace/trace_events.h
-          @@ -1,4 +1,5 @@
-           #include <linux/version.h>
-          +#include <linux/string.h>
+          --- a/net/mac80211/trace.h
+          +++ b/net/mac80211/trace.h
+          @@ -8,6 +8,11 @@
+           #if !defined(__MAC80211_DRIVER_TRACE) || defined(TRACE_HEADER_MULTI_READ)
+           #define __MAC80211_DRIVER_TRACE
            
-           #if LINUX_VERSION_IS_LESS(6,0,0)
-           #undef VSTRING_MSG_MAX
+          +/* Linux 7.3 removed the strncpy() declaration from <linux/string.h>;
+          + * backports still calls it from a tracepoint. Use strscpy(),
+          + * present in both 6.18 and 7.3, on the same fixed-size trace buffer. */
+          +#include <linux/string.h>
+          +
+           #include <linux/tracepoint.h>
+           #include <net/mac80211.h>
+           #include "ieee80211_i.h"
+          @@ -1796,7 +1801,7 @@ TRACE_EVENT(drv_switch_vif_chanctx,
+           				SWITCH_ENTRY_ASSIGN(vif.vif_type, vif->type);
+           				SWITCH_ENTRY_ASSIGN(vif.p2p, vif->p2p);
+           				SWITCH_ENTRY_ASSIGN(link_id, link_conf->link_id);
+          -				strncpy(local_vifs[i].vif.vif_name,
+          +				strscpy(local_vifs[i].vif.vif_name,
+           					sdata->name,
+           					sizeof(local_vifs[i].vif.vif_name));
+           				SWITCH_ENTRY_ASSIGN(old_chandef.control_freq,
           PATCH_EOF
-          grep -q 'linux/string.h' "$PATCH" \
-            && echo "OK: Linux 7.3 strncpy 兼容补丁已注入" \
+          # 校验补丁内容确实做了 strncpy -> strscpy 替换(AV5 workflow 同款硬校验)
+          grep -q 'strscpy(local_vifs\[i\].vif.vif_name' "$PATCH" \
+            && echo "OK: strscpy 源码级补丁已注入并校验" \
             || { echo "FATAL: 补丁注入失败"; exit 1; }
 
       - name: Prepare feeds (官方默认 4 源, 零第三方)
