@@ -123,6 +123,46 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: 注入猫饭主题 (huladabang 官方源, 4包 + nlbwmon, 名牌 G7615 V1)
+        run: |
+          cd wrt
+          # 今早 G7615V1 成功清单原样: huladabang 官方源 4 包 + nlbwmon。
+          # 头牌名走作者官方 UCI 接口 maofan.main.brand_title, 不改主题源码。
+          MF_TMP="./package/_maofan-official"
+          rm -rf "$MF_TMP"
+          git clone --depth 1 https://github.com/huladabang/luci-theme-maofan.git "$MF_TMP"
+          mkdir -p package/maofan
+          for pkg in maofan-data maofan-stun luci-app-maofan luci-theme-maofan; do
+            [ -d "$MF_TMP/packages/$pkg" ] || { echo "FATAL: MaoFan 缺包 $pkg"; exit 1; }
+            rm -rf "package/maofan/$pkg"
+            cp -af "$MF_TMP/packages/$pkg" "package/maofan/$pkg"
+          done
+          grep -q '^PKG_VERSION' "$MF_TMP/packages/luci-theme-maofan/Makefile" \
+            && echo "OK: MaoFan 4 包就位" || { echo "FATAL: MaoFan 包异常"; exit 1; }
+          # 名牌: 作者默认 option brand_title '' (空), 严格唯一命中后替换
+          MF_CFG="package/maofan/maofan-data/root/etc/config/maofan"
+          [ -f "$MF_CFG" ] || { echo "FATAL: 未找到 MaoFan 配置 $MF_CFG(上游结构变了)"; exit 1; }
+          [ "$(grep -c "option brand_title ''" "$MF_CFG")" -eq 1 ] || {
+            echo "FATAL: brand_title 默认行命中数!=1, 拒绝继续"; grep -n 'brand_title' "$MF_CFG"; exit 1; }
+          sed -i "s/option brand_title ''/option brand_title 'G7615 V1'/" "$MF_CFG"
+          grep -q "option brand_title 'G7615 V1'" "$MF_CFG" \
+            && echo "OK: MaoFan 名牌=G7615 V1(左上角/登录页)" \
+            || { echo "FATAL: 名牌设置失败"; exit 1; }
+          rm -rf "$MF_TMP"
+          # 清掉 feeds 里可能同名包, 避免冲突
+          for PKG in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+            rm -rf "package/feeds/luci/$PKG" 2>/dev/null || :
+            find ./feeds/ -maxdepth 4 -type d -name "$PKG" -exec rm -rf {} + 2>/dev/null || :
+          done
+          # 设 MaoFan 为默认主题
+          find feeds/luci/collections -type f -name Makefile \
+            -exec sed -i 's/luci-theme-design/luci-theme-maofan/g; s/luci-theme-bootstrap/luci-theme-maofan/g' {} + 2>/dev/null || :
+          CFG_GEN="package/base-files/files/bin/config_generate"
+          if [ -f "$CFG_GEN" ]; then
+            sed -i "s#/luci-static/bootstrap#/luci-static/maofan#g; s#/luci-static/design#/luci-static/maofan#g" "$CFG_GEN" 2>/dev/null || :
+          fi
+          echo "OK: 猫饭主题就位并设为默认, 名牌 G7615 V1"
+
       - name: 探测 geoip/geosite 是否可装 (存在则加, 不存在则跳过)
         run: |
           cd wrt
@@ -169,17 +209,28 @@ jobs:
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_g7615=y$' .config \
             || { echo "FATAL: 机型未选中"; exit 1; }
           echo "  OK: zte_g7615"
-          echo "=== 校验3: 无插件本体(OAF/HONK/Argon/istore/第三方) ==="
+          echo "=== 校验3: 无 OAF/HONK 本体(猫饭主题是用户点名要的, 不算插件本体) ==="
           for bad in CONFIG_PACKAGE_appfilter CONFIG_PACKAGE_kmod-oaf \
                      CONFIG_PACKAGE_luci-app-oaf CONFIG_PACKAGE_honk \
                      CONFIG_PACKAGE_luci-app-honk CONFIG_PACKAGE_luci-theme-argon \
                      CONFIG_PACKAGE_luci-app-store CONFIG_PACKAGE_luci-app-partexp \
-                     CONFIG_PACKAGE_luci-app-diskman CONFIG_PACKAGE_luci-theme-maofan; do
+                     CONFIG_PACKAGE_luci-app-diskman; do
             if grep -q "^$bad=y$" .config; then
-              echo "FATAL: 纯净版不应包含 $bad"; exit 1
+              echo "FATAL: 不应包含 $bad"; exit 1
             fi
           done
-          echo "  OK: 无插件本体"
+          echo "  OK: 无 OAF/HONK 本体"
+          echo "=== 校验3b: 猫饭主题 4包 + nlbwmon 全部选中 ==="
+          for good in CONFIG_PACKAGE_luci-theme-maofan CONFIG_PACKAGE_luci-app-maofan \
+                      CONFIG_PACKAGE_maofan-data CONFIG_PACKAGE_maofan-stun CONFIG_PACKAGE_nlbwmon; do
+            grep -q "^$good=y$" .config \
+              || { echo "FATAL: 猫饭主题缺 $good"; exit 1; }
+          done
+          echo "  OK: 猫饭主题 4包 + nlbwmon 齐全"
+          echo "=== 校验3c: 头牌名 G7615 V1 已写入主题配置 ==="
+          grep -q "option brand_title 'G7615 V1'" package/maofan/maofan-data/root/etc/config/maofan \
+            || { echo "FATAL: 名牌 G7615 V1 未写入"; exit 1; }
+          echo "  OK: 名牌 G7615 V1"
           echo "=== 校验4: 关键依赖已选中 ==="
           for dep in CONFIG_PACKAGE_libubox20260213 CONFIG_PACKAGE_libubus20251202 \
                      CONFIG_PACKAGE_kmod-nf-conntrack CONFIG_PACKAGE_kmod-sched-bpf \
