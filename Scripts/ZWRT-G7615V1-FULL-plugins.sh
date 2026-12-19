@@ -5,11 +5,12 @@
 #     1) HONK（eBPF 透明代理，kenzok8 官方源）+ 内核 BTF（在 .config）
 #     2) OAF（destan19 官方源 + Linux7.3/GCC14 编译补丁）
 #     3) MaoFan 主题（huladabang 官方源，4 包 + nlbwmon；左上角名牌 MaoWrt）
-#     4) 应用商店 luci-app-store（istoreos 官方源，仅商店，不要 iStoreOS 首页全家桶）
+#     4) iStoreOS 全套 7 包（照 HG5585F：app-hub+istore 官方双源；首页0.18.0+istorex+store+taskd×3）
 #     5) 磁盘管理（sbwml 官方源 feed）+ 分区扩容（sirpdboy 官方源 feed）
 #   V1 出厂设置：SSID G7615V1-2.4G/5G、LAN IP 192.168.75.1、名牌 MaoWrt、WAN PPPoE/VID926。（见下方 B 段）
 #   Linux 7.3 的 strncpy 编译修复由 workflow 拷入的标准 patch 处理。
-#   不预置首页卡片、不注入 appfilter 重定向、不改主机名/无线/IP。
+#   首页由官方 quickstart 包自行生成，不预置卡片、不注入 appfilter 重定向。
+#   出厂 IP/SSID/名牌按下面 B 段固化为 V1 专属值（192.168.75.1 / G7615V1 / MaoWrt）。
 #   MaoFan 名牌走作者自带 UCI 接口 maofan.main.brand_title = MaoWrt（不改主题源码）。
 # 来源：插件段借鉴 Scripts/ZWRT-G7615AV5-plugins.sh 的写法（作者实机验收，OAF fix1-4 齐全）；
 #       出厂默认值段原样照抄 Scripts/g7615v1-plugins-clean.sh（IP 192.168.75.1 / SSID G7615V1-2.4G,5G / 名牌 MaoWrt / 中文）。
@@ -212,25 +213,52 @@ echo "=== G7615V1 FULL: 插件与出厂配置完成（零移植补丁）==="
 
 
 # ------------------------------------------------------------
-# 4) 应用商店 luci-app-store（istoreos 官方源，仅商店，不要 iStoreOS 首页全家桶）
-#    官方源：istoreos/istore (main) luci/ 下的
-#    luci-app-store / luci-lib-taskd / taskd / luci-lib-xterm。
-#    不注入 quickstart / luci-app-quickstart / luci-app-istorex，首页保持官方原样。
+# 4) iStoreOS 全套 7 包（照 HG5585F 成熟写法，全走项目作者官方源）
+#    ★首页三件（quickstart / luci-app-quickstart / luci-app-istorex）来自
+#      istoreos/istoreos-app-hub 官方仓库 apps/ 下，不在 istore 仓库、也不在 ZWRT feeds。
+#      这是之前"精简版只放一个商店"漏掉的部分；大全版必须补齐。
+#    商店四件（luci-app-store / taskd / luci-lib-taskd / luci-lib-xterm）来自
+#      istoreos/istore (main) luci/ 下。
+#    首页前后端锁官方 0.18.0（官网 11-27 最新固件同款），带硬校验防拿到旧包。
 # ------------------------------------------------------------
-echo "=== G7615V1: 应用商店 luci-app-store（istoreos 官方源，仅商店）==="
+echo "=== G7615V1: iStoreOS 全套（app-hub + istore 官方双源，7 包）==="
+ISTORE_HUB="./package/_istoreos-app-hub"
 ISTORE_LUCI="./package/_istoreos-luci"
-rm -rf "$ISTORE_LUCI"
-git clone --depth 1 --single-branch --branch main https://github.com/istoreos/istore.git "$ISTORE_LUCI"
-for PKG in luci-app-store luci-lib-taskd taskd luci-lib-xterm; do
-  [ -d "$ISTORE_LUCI/luci/$PKG" ] || { echo "ERROR: istoreos 官方源缺包 $PKG"; exit 1; }
+rm -rf "$ISTORE_HUB" "$ISTORE_LUCI"
+git clone --depth=1 --single-branch --branch main "https://github.com/istoreos/istoreos-app-hub.git" "$ISTORE_HUB"
+git clone --depth=1 --single-branch --branch main "https://github.com/istoreos/istore.git" "$ISTORE_LUCI"
+# 清掉 feeds 里可能存在的同名包，避免与官方源冲突
+for PKG in quickstart luci-app-quickstart luci-app-istorex luci-app-store taskd luci-lib-taskd luci-lib-xterm; do
   find ./feeds/luci/ ./feeds/packages/ -maxdepth 4 -type d -iname "*$PKG*" -exec rm -rf {} + 2>/dev/null || :
-  rm -rf "./package/$PKG"
-  cp -af "$ISTORE_LUCI/luci/$PKG" "./package/$PKG"
 done
-grep -q 'luci-lib-taskd' "$ISTORE_LUCI/luci/luci-app-store/Makefile" \
-  && echo "OK: luci-app-store 官方源依赖链确认" \
-  || { echo "ERROR: luci-app-store Makefile 异常"; exit 1; }
-rm -rf "$ISTORE_LUCI"
-echo "OK: 应用商店就位（仅 store，无 iStoreOS 首页/quickstart/istorex）"
+copy_istore_pkg() {
+  local src="$1" name="$2"
+  [ -d "$src" ] || { echo "ERROR: 官方包源不存在: $src"; exit 1; }
+  rm -rf "./package/$name"
+  cp -af "$src" "./package/$name"
+}
+# 商店 + 应用中心
+copy_istore_pkg "$ISTORE_HUB/apps/istorex/luci-app-istorex"       luci-app-istorex
+copy_istore_pkg "$ISTORE_LUCI/luci/luci-app-store"                luci-app-store
+copy_istore_pkg "$ISTORE_LUCI/luci/taskd"                         taskd
+copy_istore_pkg "$ISTORE_LUCI/luci/luci-lib-taskd"                luci-lib-taskd
+copy_istore_pkg "$ISTORE_LUCI/luci/luci-lib-xterm"                luci-lib-xterm
+# 首页：官方 app-hub main 默认 0.18.0（官网最新固件同款），硬校验防旧包
+QS_MK="$ISTORE_HUB/apps/quickstart/quickstart/Makefile"
+FRONT_MK="$ISTORE_HUB/apps/quickstart/luci-app-quickstart/Makefile"
+grep -q '^PKG_VERSION:=0.18.0$' "$QS_MK" 2>/dev/null \
+  || { echo "ERROR: 官方 quickstart 后端不是 0.18.0"; grep -E '^PKG_VERSION' "$QS_MK" 2>/dev/null || true; exit 1; }
+grep -q '^PKG_VERSION:=0.18.0-r1' "$FRONT_MK" 2>/dev/null \
+  || { echo "ERROR: 官方前端不是 0.18.0-r1"; grep -E '^PKG_VERSION' "$FRONT_MK" 2>/dev/null || true; exit 1; }
+grep -q 'PKG_SOURCE_URL:=https://github.com/istoreos/quickstart/releases/download/' "$QS_MK" 2>/dev/null \
+  || { echo "ERROR: 官方 quickstart Makefile 未指向作者 release 源"; exit 1; }
+QS_HASH=$(grep '^PKG_HASH:=' "$QS_MK" 2>/dev/null | cut -d= -f2 | tr -d ' \r')
+echo "$QS_HASH" | grep -qE '^[0-9a-f]{64}$' \
+  || { echo "ERROR: 官方 quickstart PKG_HASH 异常($QS_HASH)"; exit 1; }
+echo "OK: 首页官方最新 0.18.0 — 前端 luci-app-quickstart 0.18.0-r1 + 后端 quickstart 0.18.0 (hash $QS_HASH)"
+copy_istore_pkg "$ISTORE_HUB/apps/quickstart/quickstart"          quickstart
+copy_istore_pkg "$ISTORE_HUB/apps/quickstart/luci-app-quickstart" luci-app-quickstart
+rm -rf "$ISTORE_HUB" "$ISTORE_LUCI"
+echo "OK: iStoreOS 全套 7 包就位（首页0.18.0 + istorex + store + taskd×3）"
 
-echo "=== G7615V1: 插件接入完成（honk / OAF / MaoFan / store / diskman / partexp）==="
+echo "=== G7615V1: 插件接入完成（honk / OAF / MaoFan / iStoreOS全套 / diskman / partexp）==="
