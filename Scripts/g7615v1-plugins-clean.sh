@@ -35,9 +35,17 @@ for src in oaf/src/fwx_main.c; do
   grep -q '#include <linux/string.h>' "$OAF_DIR/$src" || \
     sed -i '0,/^#include /{/^#include /i #include <linux/string.h>
 }' "$OAF_DIR/$src"
+  grep -q '#include <linux/string.h>' "$OAF_DIR/$src" || { echo "ERROR: string.h 补丁失败"; exit 1; }
 done
-[ -f "$OAF_DIR/oaf/Makefile" ] && sed -i 's/^KCFLAGS := /KCFLAGS := -Wno-error=implicit-function-declaration \\\n           /' "$OAF_DIR/oaf/Makefile" || :
-[ -f "$OAF_DIR/open-app-filter/Makefile" ] && sed -i 's/-Werror=implicit-function-declaration/-Wno-error=implicit-function-declaration/g' "$OAF_DIR/open-app-filter/Makefile" || :
+OAF_KMK="$OAF_DIR/oaf/Makefile"
+if [ -f "$OAF_KMK" ]; then
+  grep -q -- '-Wno-error=implicit-function-declaration' "$OAF_KMK" || \
+    sed -i 's/^KCFLAGS := /KCFLAGS := -Wno-error=implicit-function-declaration \\\n           /' "$OAF_KMK"
+fi
+APPFILTER_MK="$OAF_DIR/open-app-filter/Makefile"
+if [ -f "$APPFILTER_MK" ]; then
+  sed -i 's/-Werror=implicit-function-declaration/-Wno-error=implicit-function-declaration/g' "$APPFILTER_MK"
+fi
 for src in oaf/src/fwx_client.c oaf/src/fwx_main.c; do
   [ -f "$OAF_DIR/$src" ] || continue
   sed -i 's/NF_IP_PRI_FIRST/NF_IP6_PRI_FIRST/g; s/NF_IP_PRI_LAST/NF_IP6_PRI_LAST/g; s/NF_IP_PRI_CONNTRACK/NF_IP6_PRI_CONNTRACK/g' "$OAF_DIR/$src"
@@ -67,6 +75,14 @@ for f in ("oaf/src/fwx_main.c", "oaf/src/fwx_client_fs.c", "oaf/src/fwx_utils.c"
     open(path, "w", encoding="utf-8").write(t)
     print(f"OK: OAF {f} oaf_strncpy 注入完成")
 PYEOF
+# OAF 包完整性校验 + 清理 feeds 里的旧版重复包（否则 make 优先用未打补丁的旧包，fix4 白打）
+for mk in luci-app-oaf/Makefile oaf/Makefile open-app-filter/Makefile; do
+  [ -f "$OAF_DIR/$mk" ] || { echo "ERROR: OAF 官方包缺失 $mk"; exit 1; }
+done
+for PKG in open-app-filter luci-app-appfilter; do
+  rm -rf "package/feeds/packages/$PKG" "package/feeds/luci/$PKG" 2>/dev/null || :
+  find ./feeds/ -maxdepth 4 -type d -name "$PKG" -exec rm -rf {} + 2>/dev/null || :
+done
 echo "OK: OAF"
 
 # --- A3) MaoFan 主题 (huladabang 官方) ---
