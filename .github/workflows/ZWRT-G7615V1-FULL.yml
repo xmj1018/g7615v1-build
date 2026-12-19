@@ -90,6 +90,49 @@ jobs:
           test -f wrt/package/kernel/mac80211/patches/build/999-mac80211-trace-strncpy-include.patch \
             && echo "OK: strscpy patch 已安装" || { echo "ERROR: patch 安装失败"; exit 1; }
 
+      - name: Fix MT7916 WiFi (official eeprom + probe-stage WOE opt-out)
+        run: |
+          # ===== 实机验证的两个叠加根因（与 ZWRT-G7615V1 成功版一致）=====
+          # 1) eeprom：官方 zte-wlan-caldata 运行时提取比 mt7915e probe 晚约3秒，
+          #    驱动加载时读不到 → 校准数据错。预置已验证 4KiB 静态 eeprom，
+          #    官方 hotplug 的 [ -e "$FIRMWARE" ] && exit 0 会跳过、不覆盖。
+          # 2) WOE：ZTE WOE 硬件卸载吞认证帧，且开关只在 probe 时读一次
+          #    (源码 if(!zte_woe_en...) return)，事后写 sysfs 撤不掉已 arm 的卸载。
+          #    用 /etc/modules.d/ 在模块加载时传官方参数，probe 阶段就不 arm。
+          # 全部用官方源码自带模块参数 + 已验证 eeprom，不打驱动补丁、不改 DTS。
+          echo "=== G7615V1: 预置已验证静态 MT7916 eeprom ==="
+          SRC="files/lib/firmware/mediatek/mt7916_eeprom.bin"
+          [ -f "$SRC" ] || { echo "ERROR: 静态 eeprom 缺失 $SRC"; exit 1; }
+          GOT_MD5=$(md5sum "$SRC" | cut -d' ' -f1)
+          [ "$GOT_MD5" = "8724e3d823a2ecbfba18c1535cc16b4c" ] \
+            || { echo "ERROR: eeprom md5 异常($GOT_MD5)，拒绝编译"; exit 1; }
+          [ "$(stat -c%s "$SRC")" = "4096" ] \
+            || { echo "ERROR: eeprom 大小异常(非 4096)，拒绝编译"; exit 1; }
+          mkdir -p wrt/files/lib/firmware/mediatek
+          cp -f "$SRC" wrt/files/lib/firmware/mediatek/mt7916_eeprom.bin
+          echo "OK: 静态 eeprom 预置 md5=$GOT_MD5 4096B"
+
+          echo "=== G7615V1: probe 阶段传官方 WOE opt-out 参数 ==="
+          # /etc/modules.d/ 由 kmodloader 使用（modprobe.d 对本机无效）。
+          mkdir -p wrt/files/etc/modules.d
+          echo 'mt7915e zte_woe_en=0' > wrt/files/etc/modules.d/mt7915e
+          echo 'npu vlan_offload=1 wifi_d15_en=0' > wrt/files/etc/modules.d/30-zte-npu
+          grep -q 'zte_woe_en=0' wrt/files/etc/modules.d/mt7915e \
+            && grep -q 'wifi_d15_en=0' wrt/files/etc/modules.d/30-zte-npu \
+            || { echo "ERROR: WOE probe 参数写入失败，拒绝编译"; exit 1; }
+          echo "OK: WOE probe 阶段关闭(zte_woe_en=0 / wifi_d15_en=0)，内核无 'WOE armed' 日志"
+
+          # 兜底开机脚本（幂等再写 N，防个别启动路径参数被覆盖）
+          SRC2="Scripts/99-zte-woe-off"
+          if [ -f "$SRC2" ]; then
+            mkdir -p wrt/files/etc/init.d wrt/files/etc/rc.d
+            cp -f "$SRC2" wrt/files/etc/init.d/99-zte-woe-off
+            chmod 755 wrt/files/etc/init.d/99-zte-woe-off
+            ln -sf ../init.d/99-zte-woe-off wrt/files/etc/rc.d/S95zte-woe-off
+            ln -sf ../init.d/99-zte-woe-off wrt/files/etc/rc.d/K10zte-woe-off
+            echo "OK: 兜底开机脚本已安装"
+          fi
+
       - name: Inject V1 factory defaults (WAN PPPoE/VID926 + zram)
         run: |
           mkdir -p wrt/files/etc/uci-defaults
@@ -168,13 +211,14 @@ jobs:
           body: |
             ### ZTE ZXHN G7615 V1 (ZWRT next, Wi-Fi + 硬件加速)
             - 基于 fxfall/ZWRT **next 分支最新源码**（ImmortalWrt v25.12.1 + Linux 7.3.x，含上游 12-15~12-17 全部稳定性/NPU/加密/PON 修复），上游 commit ${{ env.UPSTREAM_COMMIT }}
-            - **原生 MT7916 Wi-Fi 6**：mt76(mt7915e) + wpad-openssl + zte-wlan-caldata，DTS PCIe/WOE 上游已开（作者已实机验收 913Mbps）。本版含上游 12 月全部无线修复：mt76 WOE 0-CPU TX A-MPDU BA 锁死(full-TID 聚合)、RCU STA/VIF teardown skb UAF、快速 WCID 复用、DBDC/WCID/OEM STA-BA 顺序、mt76-tx kthread 绑核 + fw4 hotplug race、IDM RX page posting 加固、802.11s MESH 与 WOE 隔离，彻底解决 WiFi 连不上/掉线/不稳定；mt76-tx 与 PLL/PON SerDes 死锁互斥修复(55416e4)解决偶发硬锁重启；CONFIG_MT76_LEDS 重开使 WLAN 灯正常；board.json 断电自愈(459403d/b245a31)避免掉配置。全部为上游源码自带，clone HEAD 自动生效，未额外打补丁
-            - 硬件加速（解放 CPU）：NPU / fnoffload / npu-tun / BTTL SEC+AES / kTLS / IPsec / NPU-SQM / PON / **0-CPU WOE 无线卸载**
-            - **精简版**：官方源码默认 + 叠加 honk(eBPF/含内核 BTF) / OAF 应用过滤 / MaoFan 主题 / 应用商店 luci-app-store(仅商店，无 iStoreOS 首页) / 磁盘管理 / 分区扩容
+            - **原生 MT7916 Wi-Fi 6**：mt76(mt7915e) + wpad-openssl + zte-wlan-caldata，DTS PCIe 上游原生已开。上游 12 月全部无线稳定性修复随 clone HEAD 自动生效（mt76-tx/PLL SerDes 死锁、RCU teardown UAF、WLAN 灯、board.json 断电自愈等），未打驱动补丁、未改 DTS
+            - **WOE 按 V1 实机验证关闭**：ZTE WOE 硬件卸载吞认证帧致 WiFi 连不上，且开关只在 probe 时读一次；用官方模块参数在 probe 阶段 opt-out（zte_woe_en=0 / wifi_d15_en=0），并预置已验证 4KiB 静态 eeprom 解决 caldata 加载晚 3 秒问题。已实机验证完整 EAPOL 四次握手 + DHCP 双频可连
+            - 硬件加速（解放 CPU）：NPU / fnoffload / npu-tun / BTTL SEC+AES / kTLS / IPsec / NPU-SQM / PON（WOE 无线卸载按上条实机结论关闭）
+            - **大全版**：官方源码默认 + 叠加 honk(eBPF/含内核 BTF) / OAF 应用过滤 / MaoFan 主题 / **iStoreOS 全套 7 包（首页0.18.0 + istorex 应用中心 + store 商店 + taskd×3，全走作者官方源）** / Argon 主题 / 磁盘管理 / 分区扩容
 
 
             - **V1 出厂设置**：LAN IP 192.168.75.1 / SSID G7615V1-2.4G 与 G7615V1-5G / 密码 buzhidao625896 / 国家码 US / 信道 2.4G=1、5G=36 / 左上角名牌 MaoWrt
-            - 驱动全按官方：NPU / fnoffload / npu-tun / BTTL SEC+AES / kTLS / IPsec / NPU-SQM / PON / 0-CPU WOE 无线卸载
+            - 驱动全按官方：NPU / fnoffload / npu-tun / BTTL SEC+AES / kTLS / IPsec / NPU-SQM / PON；WOE 无线卸载按 V1 实机关闭
             - WAN：XG-PON 业务 VLAN pon0.926 上 PPPoE（实机验证参数）+ zram zstd/256MB 出厂固化
             - 保留 ZWRT 全家桶（PON / IPTV / Prism / ZTE SQM 等）
             - 配置：Config/G7615V1-FULL.config；补丁：Scripts/ZWRT-G7615V1-FULL-plugins.sh
