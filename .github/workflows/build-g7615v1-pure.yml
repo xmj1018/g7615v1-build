@@ -74,6 +74,28 @@ jobs:
               || echo "  --  $sha 不在浅克隆历史(以最新树内容为准)"
           done
 
+      - name: 注入 Linux 7.3 backports strncpy 兼容补丁
+        run: |
+          cd wrt
+          # backports-6.18.67 的 __assign_str 在 Linux 7.3 展开为 strncpy(),
+          # 但 trace_events.h 不再隐式包含 <linux/string.h>，导致 mac80211/trace.o
+          # 报 implicit declaration of function 'strncpy' 而编译失败。
+          # 只在本地构建树加一个 build 期补丁，不改 ZWRT 官方源码。
+          PATCH=package/kernel/mac80211/patches/build/440-linux-7.3-strncpy.patch
+          cat > "$PATCH" <<'PATCH_EOF'
+          --- a/backport-include/trace/trace_events.h
+          +++ b/backport-include/trace/trace_events.h
+          @@ -1,4 +1,5 @@
+           #include <linux/version.h>
+          +#include <linux/string.h>
+           
+           #if LINUX_VERSION_IS_LESS(6,0,0)
+           #undef VSTRING_MSG_MAX
+          PATCH_EOF
+          grep -q 'linux/string.h' "$PATCH" \
+            && echo "OK: Linux 7.3 strncpy 兼容补丁已注入" \
+            || { echo "FATAL: 补丁注入失败"; exit 1; }
+
       - name: Prepare feeds (官方默认 4 源, 零第三方)
         run: |
           cd wrt
