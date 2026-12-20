@@ -7,7 +7,7 @@
 #     3) MaoFan 主题（huladabang 官方源，4 包 + nlbwmon；左上角名牌 MaoWrt）
 #     4) iStoreOS 全套 7 包（照 HG5585F：app-hub+istore 官方双源；首页0.18.0+istorex+store+taskd×3）
 #     5) 磁盘管理（sbwml 官方源 feed）+ 分区扩容（sirpdboy 官方源 feed）
-#   V1 出厂设置：SSID G7615V1-2.4G/5G、LAN IP 192.168.75.1、名牌 MaoWrt、WAN PPPoE/VID926。（见下方 B 段）
+#   V1 出厂设置：SSID G7615V1-2.4G/5G、LAN IP 192.168.75.1、名牌 MaoWrt、仅 br-lan（无 WAN/VLAN）。（见下方 B 段）
 #   Linux 7.3 的 strncpy 编译修复由 workflow 拷入的标准 patch 处理。
 #   首页由官方 quickstart 包自行生成，不预置卡片、不注入 appfilter 重定向。
 #   出厂 IP/SSID/名牌按下面 B 段固化为 V1 专属值（192.168.75.1 / G7615V1 / MaoWrt）。
