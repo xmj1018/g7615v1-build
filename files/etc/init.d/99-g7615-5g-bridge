@@ -1,11 +1,27 @@
 #!/bin/sh /etc/rc.common
-# G7615V1 5G 转圈修复（编译固化版）
-# ZWRT 的 WiFi offload 会把 phy1-ap0(5G) 绑到硬件 vport17 而不加入 br-lan,
-# 导致 5G 客户端 EAPOL 四次握手成功但拿不到 DHCP（手机一直"正在获取 IP"转圈）。
-# 这里在开机时强制把 phy1-ap0 桥进 br-lan；已在 br-lan 则跳过（幂等）。
+# G7615V1 开机网络兜底（编译固化版）—— 两件事：
+#  1) 强制启用无线：sysupgrade 保留旧配置时，旧 wireless 里 disabled=1 会导致刷完机 WiFi 全关，
+#     这里把所有 wifi-iface / wifi-device 的 disabled 清 0 并 reload（幂等）。
+#  2) 5G 转圈修复：ZWRT 的 WiFi offload 会把 phy1-ap0(5G) 绑到硬件 vport17 而不加入 br-lan,
+#     导致 5G 客户端 EAPOL 握手成功但拿不到 DHCP（手机一直"正在获取 IP"转圈）。强制桥进 br-lan。
+# 官方 mac80211.uc 本就写 network='lan' + disabled='0'；这里只防"保留旧配置升级"和 WOE 劫持残留。
 START=99
 start() {
-	local i=0
+	. /lib/functions.sh
+	local i=0 changed=0
+
+	# --- 1) 强制启用所有无线（清掉旧配置的 disabled=1）---
+	config_load wireless
+	config_foreach _enable_wifi wifi-iface
+	config_foreach _enable_wifi wifi-device
+	if [ "$changed" = "1" ]; then
+		uci commit wireless
+		logger -t g7615-netfix "无线 disabled 已清除，reload"
+		wifi reload >/dev/null 2>&1
+	fi
+
+	# --- 2) 等 5G 接口就绪后桥进 br-lan ---
+	i=0
 	while [ "$i" -lt 30 ]; do
 		[ -d /sys/class/net/phy1-ap0 ] && [ -d /sys/class/net/br-lan ] && break
 		sleep 1
@@ -15,5 +31,12 @@ start() {
 	[ -d /sys/class/net/br-lan ] || return 0
 	[ -e /sys/class/net/phy1-ap0/brport/bridge ] && return 0
 	ip link set phy1-ap0 master br-lan 2>/dev/null
-	logger -t g7615-5g-bridge "phy1-ap0 bridged into br-lan (5G DHCP fix)"
+	logger -t g7615-netfix "phy1-ap0 bridged into br-lan (5G DHCP fix)"
+}
+
+_enable_wifi() {
+	local sec="$1" dis
+	config_get dis "$sec" disabled
+	[ "$dis" = "1" ] || [ "$dis" = "true" ] || [ "$dis" = "yes" ] || return 0
+	uci -q set "wireless.$sec.disabled=0" && changed=1
 }
