@@ -1,0 +1,8 @@
+#!/bin/sh
+# 5G 接口重建（wifi reload / 漫游）后再次确保 phy1-ap0 在 br-lan 里。
+[ "$ACTION" = "ifadd" ] || exit 0
+[ "$INTERFACE" = "phy1-ap0" ] || exit 0
+[ -d /sys/class/net/br-lan ] || exit 0
+[ -e /sys/class/net/phy1-ap0/brport/bridge ] && exit 0
+ip link set phy1-ap0 master br-lan 2>/dev/null
+logger -t g7615-5g-bridge "hotplug bridged phy1-ap0 into br-lan"
