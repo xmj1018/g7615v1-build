@@ -1,0 +1,16 @@
+#!/bin/sh
+# G7615V1 大全版首页(iStoreOS quickstart 0.18.0)并发修复
+# 根因：OpenWrt 上游 uhttpd 2026-11-05 起新增每来源脚本并发上限 -W
+#       (max_requests_per_source，默认 ceil(max_requests/2))；ZWRT 默认
+#       max_requests=8 -> 单个浏览器实际只有 4 个并发脚本槽。而 iStoreOS
+#       quickstart 0.18.0 首页一次并发拉 13 个 /cgi-bin/luci/istore/* 接口，
+#       超出部分排队饿死，触发前端 8s 超时 -> 设备列表/磁盘信息/系统信息
+#       等卡片报「读取失败/组件不可用」。
+# 修法：调大 uhttpd 官方 UCI 并发参数（非补丁），实测 13/13 全部 200，最慢 1.5s。
+# 仅作用于 G7615V1，不触碰其它机型。
+uci -q set uhttpd.main.max_requests='64'
+uci -q set uhttpd.main.max_connections='200'
+uci -q set uhttpd.main.max_requests_per_source='32'
+uci commit uhttpd
+logger -t g7615v1-init "uhttpd max_requests=64 max_connections=200 max_requests_per_source=32 (iStoreOS home concurrency)"
+exit 0
