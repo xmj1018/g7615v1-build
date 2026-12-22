@@ -77,18 +77,14 @@ jobs:
         run: |
           bash Scripts/ZWRT-G7615V1-FULL-plugins.sh "$GITHUB_WORKSPACE/wrt"
 
-          # ---- 标准 OpenWrt patch：Linux 7.3 删除了 strncpy 声明 ----
-          # 补丁必须真正把 backports-6.18.55 trace.h 里唯一一处 strncpy 改成 strscpy；
-          # 只 #include <linux/string.h> 无效（已由失败日志证实）。
-          echo "=== 安装 strscpy 源码级 patch 到 mac80211 patches/build/ ==="
-          grep -q 'strscpy(local_vifs\[i\].vif.vif_name' \
-            patches/999-mac80211-trace-strncpy-include.patch \
-            || { echo "ERROR: patch 未包含 strscpy 替换，拒绝编译"; exit 1; }
-          mkdir -p wrt/package/kernel/mac80211/patches/build
-          cp -f patches/999-mac80211-trace-strncpy-include.patch \
-                wrt/package/kernel/mac80211/patches/build/999-mac80211-trace-strncpy-include.patch
-          test -f wrt/package/kernel/mac80211/patches/build/999-mac80211-trace-strncpy-include.patch \
-            && echo "OK: strscpy patch 已安装" || { echo "ERROR: patch 安装失败"; exit 1; }
+          # ---- 不再打自研 mac80211 trace.h 补丁：ZWRT 官方已修复 ----
+          # 上游 982c8dd3 (2026-12-21) 已在官方 420-linux-7.3-compat.patch 中将
+          # net/mac80211/trace.h 的 strncpy 改为 strscpy_pad。若继续注入旧的
+          # 999-mac80211-trace-strncpy-include.patch 会与官方补丁改同一行而冲突。
+          grep -q "strscpy_pad(local_vifs\[i\].vif.vif_name" \
+            wrt/package/kernel/mac80211/patches/build/420-linux-7.3-compat.patch \
+            || { echo "ERROR: 上游官方 trace.h 修复缺失，中止编译"; exit 1; }
+          echo "OK: 使用 ZWRT 官方 420-linux-7.3-compat.patch 的 strscpy_pad 修复"
 
       - name: Fix MT7916 WiFi (official eeprom + probe-stage WOE opt-out)
         run: |
@@ -140,17 +136,6 @@ jobs:
           test -f wrt/files/etc/uci-defaults/zz-g7615v1-wan-zram \
             && echo "OK: V1 仅 br-lan（WAN/VLAN 已删）+ zram uci-defaults 已注入" \
             || { echo "ERROR: V1 uci-defaults 注入失败"; exit 1; }
-
-          # iStoreOS quickstart 0.18.0 首页一次并发 13 个 /cgi-bin/luci/istore/* 接口；
-          # ZWRT 默认 max_requests=8 + 上游 uhttpd -W 每来源半数限制(4) 导致卡片超时/不显示。
-          # 用官方 UCI 参数调大并发（非补丁），仅作用于 G7615V1。
-          sh -n "$GITHUB_WORKSPACE/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency" \
-            || { echo "ERROR: uhttpd 并发脚本语法错"; exit 1; }
-          cp -f "$GITHUB_WORKSPACE/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency" wrt/files/etc/uci-defaults/
-          chmod 755 wrt/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency
-          test -f wrt/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency \
-            && echo "OK: uhttpd 并发修复已注入（max_requests=64 / max_connections=200 / max_requests_per_source=32）" \
-            || { echo "ERROR: uhttpd 并发修复注入失败"; exit 1; }
 
           # 开机网络兜底（无线启用 + 5G 桥接）：官方 mac80211.uc 本就带 network='lan'/disabled='0'，
           # 这里只防"保留旧配置升级"导致 WiFi 全关 或 phy1-ap0 没进 br-lan。幂等。
@@ -204,13 +189,8 @@ jobs:
           cd wrt
           make download -j8
 
-          # ---- strncpy 修复：源码级 patch，Build/Patch 阶段自动应用 ----
-          # 校验的不是"文件存在"，而是补丁内容确实做了 strncpy -> strscpy 替换。
-          P=package/kernel/mac80211/patches/build/999-mac80211-trace-strncpy-include.patch
-          test -f "$P" || { echo "ERROR: strscpy patch 未就位，中止编译"; exit 1; }
-          grep -q 'strscpy(local_vifs\[i\].vif.vif_name' "$P" \
-            || { echo "ERROR: patch 内容不含 strscpy 替换，中止编译"; exit 1; }
-          echo "OK: strscpy patch 内容已确认，开始一次性编译"
+          # 上游官方 420-linux-7.3-compat.patch 已含 strscpy_pad 修复（见 Apply plugins 校验）
+          echo "OK: 官方上游修复已确认，开始一次性编译"
 
           make -j$(nproc) V=s
 
@@ -242,7 +222,6 @@ jobs:
             - **WOE 按 V1 实机验证关闭**：ZTE WOE 硬件卸载吞认证帧致 WiFi 连不上，且开关只在 probe 时读一次；用官方模块参数在 probe 阶段 opt-out（zte_woe_en=0 / wifi_d15_en=0），并预置已验证 4KiB 静态 eeprom 解决 caldata 加载晚 3 秒问题。已实机验证完整 EAPOL 四次握手 + DHCP 双频可连
             - 硬件加速（解放 CPU）：NPU / fnoffload / npu-tun / BTTL SEC+AES / kTLS / IPsec / NPU-SQM / PON（WOE 无线卸载按上条实机结论关闭）
             - **大全版**：官方源码默认 + 叠加 honk(eBPF/含内核 BTF) / OAF 应用过滤 / MaoFan 主题 / **iStoreOS 全套 7 包（首页0.18.0 + istorex 应用中心 + store 商店 + taskd×3，全走作者官方源）** / Argon 主题 / 磁盘管理 / 分区扩容
-            - **首页并发修复**：iStoreOS quickstart 0.18.0 首页一次并发 13 个接口，ZWRT 默认 max_requests=8 + 上游 uhttpd -W 每来源半数限制(4) 导致设备列表/磁盘信息/系统信息读取失败或延时；已注入 zz-g7615v1-uhttpd-concurrency（官方 UCI：max_requests=64 / max_connections=200 / max_requests_per_source=32），实测 13/13 全 200。
 
 
             - **V1 出厂设置**：LAN IP 192.168.75.1 / SSID G7615V1-2.4G 与 G7615V1-5G / 密码 buzhidao625896 / 国家码 US / 信道 2.4G=1、5G=36 / 左上角名牌 MaoWrt
