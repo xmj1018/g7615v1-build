@@ -136,6 +136,16 @@ jobs:
           test -f wrt/files/etc/uci-defaults/zz-g7615v1-wan-zram \
             && echo "OK: V1 仅 br-lan（WAN/VLAN 已删）+ zram uci-defaults 已注入" \
             || { echo "ERROR: V1 uci-defaults 注入失败"; exit 1; }
+          # iStoreOS quickstart 0.18.0 首页一次并发 13 个 /cgi-bin/luci/istore/* 接口；
+          # ZWRT 默认 max_requests=8 + 上游 uhttpd -W 每来源半数限制(4) 导致卡片超时/不显示。
+          # 用官方 UCI 参数调大并发（非补丁），仅作用于 G7615V1。
+          sh -n "$GITHUB_WORKSPACE/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency" \
+            || { echo "ERROR: uhttpd 并发脚本语法错"; exit 1; }
+          cp -f "$GITHUB_WORKSPACE/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency" wrt/files/etc/uci-defaults/
+          chmod 755 wrt/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency
+          test -f wrt/files/etc/uci-defaults/zz-g7615v1-uhttpd-concurrency \
+            && echo "OK: uhttpd 并发修复已注入（max_requests=64 / max_connections=200 / max_requests_per_source=32）" \
+            || { echo "ERROR: uhttpd 并发修复注入失败"; exit 1; }
 
           # 开机网络兜底（无线启用 + 5G 桥接）：官方 mac80211.uc 本就带 network='lan'/disabled='0'，
           # 这里只防"保留旧配置升级"导致 WiFi 全关 或 phy1-ap0 没进 br-lan。幂等。
@@ -222,6 +232,7 @@ jobs:
             - **WOE 按 V1 实机验证关闭**：ZTE WOE 硬件卸载吞认证帧致 WiFi 连不上，且开关只在 probe 时读一次；用官方模块参数在 probe 阶段 opt-out（zte_woe_en=0 / wifi_d15_en=0），并预置已验证 4KiB 静态 eeprom 解决 caldata 加载晚 3 秒问题。已实机验证完整 EAPOL 四次握手 + DHCP 双频可连
             - 硬件加速（解放 CPU）：NPU / fnoffload / npu-tun / BTTL SEC+AES / kTLS / IPsec / NPU-SQM / PON（WOE 无线卸载按上条实机结论关闭）
             - **大全版**：官方源码默认 + 叠加 honk(eBPF/含内核 BTF) / OAF 应用过滤 / MaoFan 主题 / **iStoreOS 全套 7 包（首页0.18.0 + istorex 应用中心 + store 商店 + taskd×3，全走作者官方源）** / Argon 主题 / 磁盘管理 / 分区扩容
+            - **首页并发修复**：iStoreOS quickstart 0.18.0 首页一次并发 13 个接口，ZWRT 默认 max_requests=8 + 上游 uhttpd -W 每来源半数限制(4) 导致设备列表/磁盘信息/系统信息读取失败或延时；已注入 zz-g7615v1-uhttpd-concurrency（官方 UCI：max_requests=64 / max_connections=200 / max_requests_per_source=32），实测 13/13 全 200。
 
 
             - **V1 出厂设置**：LAN IP 192.168.75.1 / SSID G7615V1-2.4G 与 G7615V1-5G / 密码 buzhidao625896 / 国家码 US / 信道 2.4G=1、5G=36 / 左上角名牌 MaoWrt
