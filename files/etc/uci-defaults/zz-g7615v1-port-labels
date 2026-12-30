@@ -1,0 +1,38 @@
+#!/bin/sh
+# G7615V1 状态概览网口标称显示修复（LuCI 自带 29_ports.js，非 MaoFan 主题）
+# 片段级幂等补丁：LAN1 标称 2.5G、LAN2~4 标称 1G、PON 10G XG-PON；
+# 未插线显示「未连接」，实时协商速率保留在悬浮提示中。
+# 不整文件覆盖，LuCI 上游升级后重跑即可自愈。
+F=/www/luci-static/resources/view/status/include/29_ports.js
+[ -f "$F" ] || exit 0
+grep -q 'function ratedPortSpeed' "$F" && exit 0
+
+cat > /tmp/g7615v1_29_ports.awk <<'AWKEOF'
+function replace_once(s, old, new,   i) {
+    i = index(s, old)
+    if (i == 0) return s
+    return substr(s, 1, i-1) new substr(s, i+length(old))
+}
+{
+    line = $0
+    line = replace_once(line, "return carrier?_('Connected'):_('no link');}",
+        "return carrier?_('Connected'):_('no link');}function ratedPortSpeed(dev){if(dev==='lan1')return'2.5G';if(/^lan[2-9]$/.test(dev||''))return'1G';return null;}function formatDisplaySpeed(dev,carrier,speed,duplex,isPon){if(isPon){const e=E('span',{'title':'10G XG-PON 光口 · '+(carrier?'已连接':'未连接')});e.innerText='10G XG-PON';return e;}const rated=ratedPortSpeed(dev);if(rated && carrier){const e=E('span',{'title':'标称 '+rated+' 口'+(carrier?(speed>0?(' · 当前 '+speed+' Mbps'):(' · 已连接')):' · 未连接')});e.innerText=rated;return e;}return formatSpeed(carrier,speed,duplex);}")
+    line = replace_once(line, "known_ports.sort(function(a,b){return L.naturalCompare(a.device,b.device);});",
+        "known_ports.sort(function(a,b){return L.naturalCompare(a.device,b.device);});if(board&&board.model&&board.model.id==='zte,g7615'){known_ports.unshift({role:'wan',device:'pon',netdev:network.instantiateDevice('pon'),isPon:true});}")
+    line = replace_once(line, "E('div',{'class':'ifacebox-head','style':'font-weight:bold'},[port.netdev.getName()])",
+        "E('div',{'class':'ifacebox-head','style':'font-weight:bold'},[port.isPon?'PON':port.netdev.getName().toUpperCase()])")
+    line = replace_once(line, "E('br'),formatSpeed(carrier,speed,duplex)",
+        "E('br'),formatDisplaySpeed(port.device,carrier,speed,duplex,port.isPon)")
+    print line
+}
+AWKEOF
+
+awk -f /tmp/g7615v1_29_ports.awk "$F" > "$F.new" || { rm -f /tmp/g7615v1_29_ports.awk "$F.new"; exit 1; }
+rm -f /tmp/g7615v1_29_ports.awk
+# 校验补丁确实落地且无未定义变量，避免坏脚本覆盖好文件
+grep -q 'function ratedPortSpeed' "$F.new" || { rm -f "$F.new"; exit 1; }
+grep -q 'formatDisplaySpeed(port.device,carrier,speed,duplex,port.isPon)' "$F.new" || { rm -f "$F.new"; exit 1; }
+! grep -q 'statuses.pon' "$F.new" || { rm -f "$F.new"; exit 1; }
+mv -f "$F.new" "$F"
+chmod 644 "$F"
+exit 0
