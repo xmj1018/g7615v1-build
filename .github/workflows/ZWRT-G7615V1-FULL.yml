@@ -161,6 +161,16 @@ jobs:
           chmod 755 wrt/files/etc/hotplug.d/net/99-g7615-5g-bridge
           echo "OK: 5G 桥接兜底脚本已注入（init.d S99 + net hotplug）"
 
+          # 状态概览网口标称显示修复（LuCI 自带 29_ports.js，非 MaoFan 主题）
+          # 片段级幂等：LAN1=2.5G、LAN2~4=1G、PON=10G XG-PON，未插线显示「未连接」
+          sh -n "$GITHUB_WORKSPACE/files/etc/uci-defaults/zz-g7615v1-port-labels" \
+            || { echo "ERROR: 网口标称脚本语法错"; exit 1; }
+          cp -f "$GITHUB_WORKSPACE/files/etc/uci-defaults/zz-g7615v1-port-labels" wrt/files/etc/uci-defaults/
+          chmod 755 wrt/files/etc/uci-defaults/zz-g7615v1-port-labels
+          test -f wrt/files/etc/uci-defaults/zz-g7615v1-port-labels \
+            && echo "OK: G7615V1 概览网口标称显示修复已注入" \
+            || { echo "ERROR: 网口标称显示修复注入失败"; exit 1; }
+
       - name: Configure
         run: |
           cd wrt
